@@ -1,0 +1,258 @@
+# PIPELINE DEFINITION
+# Name: iris-classification-pipeline
+# Description: Load & preprocess Iris data, train RandomForest model, and evaluate accuracy.
+# Inputs:
+#    n_estimators: int [Default: 100.0]
+#    random_state: int [Default: 42.0]
+#    test_size: float [Default: 0.2]
+components:
+  comp-evaluate-model:
+    executorLabel: exec-evaluate-model
+    inputDefinitions:
+      parameters:
+        model_path:
+          parameterType: STRING
+        x_test_path:
+          parameterType: STRING
+        y_test_path:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: NUMBER_DOUBLE
+        metrics_path:
+          parameterType: STRING
+  comp-load-and-preprocess:
+    executorLabel: exec-load-and-preprocess
+    inputDefinitions:
+      parameters:
+        random_state:
+          parameterType: NUMBER_INTEGER
+        test_size:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      parameters:
+        x_test_path:
+          parameterType: STRING
+        x_train_path:
+          parameterType: STRING
+        y_test_path:
+          parameterType: STRING
+        y_train_path:
+          parameterType: STRING
+  comp-train-model:
+    executorLabel: exec-train-model
+    inputDefinitions:
+      parameters:
+        n_estimators:
+          parameterType: NUMBER_INTEGER
+        random_state:
+          parameterType: NUMBER_INTEGER
+        x_train_path:
+          parameterType: STRING
+        y_train_path:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        model_path:
+          parameterType: STRING
+deploymentSpec:
+  executors:
+    exec-evaluate-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluate_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'scikit-learn'\
+          \ 'numpy' 'joblib'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.18.2' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluate_model(\n    x_test_path: dsl.InputPath(str),\n    y_test_path:\
+          \ dsl.InputPath(str),\n    model_path: dsl.InputPath(str),\n    metrics_path:\
+          \ dsl.OutputPath(str),\n) -> float:\n    X_test = np.load(x_test_path)\n\
+          \    y_test = np.load(y_test_path)\n    model = joblib.load(model_path)\n\
+          \n    preds = model.predict(X_test)\n    acc = float(accuracy_score(y_test,\
+          \ preds))\n    f1 = float(f1_score(y_test, preds, average=\"weighted\"))\n\
+          \n    os.makedirs(os.path.dirname(metrics_path), exist_ok=True)\n    with\
+          \ open(metrics_path, \"w\") as f:\n        json.dump({\"accuracy\": acc,\
+          \ \"f1_weighted\": f1}, f, indent=2)\n\n    print(f\"Evaluation complete\
+          \ -> accuracy={acc:.4f}, f1_weighted={f1:.4f}\")\n    return acc\n\n"
+        image: python:3.11-slim
+    exec-load-and-preprocess:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - load_and_preprocess
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'scikit-learn'\
+          \ 'numpy' 'joblib'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.18.2' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef load_and_preprocess(\n    test_size: float,\n    random_state:\
+          \ int,\n    x_train_path: dsl.OutputPath(str),\n    x_test_path: dsl.OutputPath(str),\n\
+          \    y_train_path: dsl.OutputPath(str),\n    y_test_path: dsl.OutputPath(str),\n\
+          ):\n    iris = load_iris()\n    X_train, X_test, y_train, y_test = train_test_split(\n\
+          \        iris.data,\n        iris.target,\n        test_size=test_size,\n\
+          \        random_state=random_state,\n        stratify=iris.target,\n   \
+          \ )\n\n    scaler = StandardScaler()\n    X_train_scaled = scaler.fit_transform(X_train)\n\
+          \    X_test_scaled = scaler.transform(X_test)\n\n    for path, arr in [\n\
+          \        (x_train_path, X_train_scaled),\n        (x_test_path, X_test_scaled),\n\
+          \        (y_train_path, y_train),\n        (y_test_path, y_test),\n    ]:\n\
+          \        os.makedirs(os.path.dirname(path), exist_ok=True)\n        np.save(path,\
+          \ arr)\n\n    print(f\"Preprocessed Iris data: train={X_train_scaled.shape},\
+          \ test={X_test_scaled.shape}\")\n\n"
+        image: python:3.11-slim
+    exec-train-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'scikit-learn'\
+          \ 'numpy' 'joblib'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.18.2' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_model(\n    n_estimators: int,\n    random_state: int,\n\
+          \    x_train_path: dsl.InputPath(str),\n    y_train_path: dsl.InputPath(str),\n\
+          \    model_path: dsl.OutputPath(str),\n):\n    X_train = np.load(x_train_path)\n\
+          \    y_train = np.load(y_train_path)\n\n    clf = RandomForestClassifier(n_estimators=n_estimators,\
+          \ random_state=random_state)\n    clf.fit(X_train, y_train)\n\n    os.makedirs(os.path.dirname(model_path),\
+          \ exist_ok=True)\n    joblib.dump(clf, model_path)\n    print(f\"Trained\
+          \ RandomForestClassifier (n_estimators={n_estimators}) -> {model_path}\"\
+          )\n\n"
+        image: python:3.11-slim
+pipelineInfo:
+  description: Load & preprocess Iris data, train RandomForest model, and evaluate
+    accuracy.
+  name: iris-classification-pipeline
+root:
+  dag:
+    tasks:
+      evaluate-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-evaluate-model
+        dependentTasks:
+        - load-and-preprocess
+        - train-model
+        inputs:
+          parameters:
+            model_path:
+              taskOutputParameter:
+                outputParameterKey: model_path
+                producerTask: train-model
+            x_test_path:
+              taskOutputParameter:
+                outputParameterKey: x_test_path
+                producerTask: load-and-preprocess
+            y_test_path:
+              taskOutputParameter:
+                outputParameterKey: y_test_path
+                producerTask: load-and-preprocess
+        taskInfo:
+          name: evaluate-model
+      load-and-preprocess:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-load-and-preprocess
+        inputs:
+          parameters:
+            random_state:
+              componentInputParameter: random_state
+            test_size:
+              componentInputParameter: test_size
+        taskInfo:
+          name: load-and-preprocess
+      train-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-model
+        dependentTasks:
+        - load-and-preprocess
+        inputs:
+          parameters:
+            n_estimators:
+              componentInputParameter: n_estimators
+            random_state:
+              componentInputParameter: random_state
+            x_train_path:
+              taskOutputParameter:
+                outputParameterKey: x_train_path
+                producerTask: load-and-preprocess
+            y_train_path:
+              taskOutputParameter:
+                outputParameterKey: y_train_path
+                producerTask: load-and-preprocess
+        taskInfo:
+          name: train-model
+  inputDefinitions:
+    parameters:
+      n_estimators:
+        defaultValue: 100.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      random_state:
+        defaultValue: 42.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      test_size:
+        defaultValue: 0.2
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.2
